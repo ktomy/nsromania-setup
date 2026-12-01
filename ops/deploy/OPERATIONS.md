@@ -159,7 +159,30 @@ server. The panel, MySQL and DNS stay here. The panel controls d1 as root over S
 | 2026-11-20 23:33 UTC: host agent refusing reserved environment variable names (`NODE_*`, `LD_*`, `OPENSSL_*`, `PATH`, ...; instances run in root PM2) installed on d1; only the agent file changed (`authorized_keys` and sudoers identical). Checked before: no `ns_domain_environment` row and no app in either server's `dump.pm2` used such a name. Panel `f337230` (same rule when saving and starting) deployed 23:36 | d1 `/var/log/nightscout/backup/host-agent-20261120T233310Z` |
 | 2026-11-20 10:37 UTC: `ktomy` moved back from d1 to main with `migrate-instance.sh migrate-back` (its root PM2 entry added to `dump.pm2`/`dump.pm2.bak` alone, vhost created from `_template`), then `finalize-back` and `dropremote`; d1 keeps a forwarder vhost to main | `/var/log/nightscout/backup/migrateback-ktomy-20261120T103707Z` (`RESTORE-D1-DB.txt`) |
 
-The wildcard certificate (expires 2026-12-31) must be renewed on both servers.
+### TLS certificate
+
+Both servers serve the same GlobalSign AlphaSSL wildcard certificate (`*.nsromania.info`, `nsromania.info`) through
+the shared include `/etc/nginx/certs_paths` (one `ssl_certificate` and one `ssl_certificate_key` line, included by
+every vhost). The private key `/etc/nginx/cert/star_nsromania_info.key` (root `0600`, the same key on both servers)
+has been reused for every renewal; check that a new certificate's public key matches it before installing.
+
+| Item | Value |
+| --- | --- |
+| Live bundle | `/etc/nginx/cert/star_nsromania_info_2027.crt` (root `0644`), valid 2026-12-01 to **2027-06-18** |
+| Chain in the bundle | leaf → `GlobalSign GCC R46 AlphaSSL CA 2025` → `GlobalSign Root R46` cross-signed by Root R3 (`r3r46cross2019.crt`, until 2029-03-18), so clients that only trust R3 (old Android/xDrip) still validate |
+| Previous bundle | `/etc/nginx/cert/star_nsromania_info.crt` (R6 chain, expires 2026-12-31), kept unchanged |
+
+GlobalSign hands out only the leaf; build the bundle from the leaf, the intermediate named in its "CA Issuers" URL and
+the matching R3 cross-certificate from GlobalSign's cross-certificate page, and verify both trust paths with `openssl
+verify` before installing. Domain validation is a temporary apex TXT record
+(`_globalsign-domain-verification=...`) in `/etc/bind/zones/nsromania.info.header`; bump the serial, run
+`named-checkzone`, `rndc reload nsromania.info`, and remove the record once the certificate is issued.
+
+| Change (2026-12-01) | Backup |
+| --- | --- |
+| 21:53 UTC: GlobalSign verification TXT added to the zone header (serial `2026120101`) | `/var/log/nightscout/backup/dns-globalsign-txt-20261201T215341Z` |
+| 22:00 UTC: new bundle installed under a new name and `certs_paths` pointed at it, `nginx -t` and reload on main; same at 22:01 on d1. To roll back, point `certs_paths` at the previous bundle and reload nginx | main `/var/log/nightscout/backup/ssl-renew-20261201T220055Z`, d1 `/var/log/nightscout/backup/ssl-renew-20261201T220110Z` (each holds `certs_paths` and the whole `/etc/nginx/cert`) |
+| 22:05 UTC: both GlobalSign verification TXT records (2025 and 2026) removed (serial `2026120102`) | `/var/log/nightscout/backup/dns-globalsign-txt-remove-20261201T220503Z` |
 
 ### `ns_domain` maintenance (2026-11-17)
 
